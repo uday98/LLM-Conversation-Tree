@@ -1,0 +1,164 @@
+import { useState, useCallback, useEffect } from 'react'
+import { ReactFlowProvider } from '@xyflow/react'
+import type { TreeData } from './types'
+import { createTree, getTree, sendMessage, branchNode } from './api/client'
+import TreeCanvas from './components/TreeCanvas'
+import NodeSidebar from './components/NodeSidebar'
+
+export default function App() {
+  const [treeId, setTreeId] = useState<string | null>(null)
+  const [treeData, setTreeData] = useState<TreeData | null>(null)
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // ── Init ──────────────────────────────────────────────────────────────────
+
+  useEffect(() => {
+    async function init() {
+      try {
+        const { tree_id, root_node_id } = await createTree()
+        setTreeId(tree_id)
+        const data = await getTree(tree_id)
+        setTreeData(data)
+        setSelectedNodeId(root_node_id)
+      } catch (e) {
+        setError('Could not connect to backend. Make sure the server is running on port 8000.')
+      }
+    }
+    init()
+  }, [])
+
+  const refreshTree = useCallback(async (tid: string) => {
+    const data = await getTree(tid)
+    setTreeData(data)
+    return data
+  }, [])
+
+  // ── Handlers ──────────────────────────────────────────────────────────────
+
+  const handleSendMessage = useCallback(async (content: string) => {
+    if (!treeId || !selectedNodeId) return
+    setLoading(true)
+    setError(null)
+    try {
+      const { node } = await sendMessage(treeId, selectedNodeId, content)
+      const data = await refreshTree(treeId)
+      setSelectedNodeId(node.id)
+    } catch (e: any) {
+      setError(e?.response?.data?.detail ?? 'Failed to send message')
+    } finally {
+      setLoading(false)
+    }
+  }, [treeId, selectedNodeId, refreshTree])
+
+  const handleBranch = useCallback(async () => {
+    if (!treeId || !selectedNodeId) return
+    setLoading(true)
+    setError(null)
+    try {
+      const { node } = await branchNode(treeId, selectedNodeId)
+      await refreshTree(treeId)
+      setSelectedNodeId(node.id)
+    } catch (e: any) {
+      setError(e?.response?.data?.detail ?? 'Failed to branch')
+    } finally {
+      setLoading(false)
+    }
+  }, [treeId, selectedNodeId, refreshTree])
+
+  const handleInjectContext = useCallback(async (ctx: string) => {
+    if (!treeId || !selectedNodeId) return
+    setLoading(true)
+    setError(null)
+    try {
+      const { node } = await branchNode(treeId, selectedNodeId, ctx)
+      await refreshTree(treeId)
+      setSelectedNodeId(node.id)
+    } catch (e: any) {
+      setError(e?.response?.data?.detail ?? 'Failed to inject context')
+    } finally {
+      setLoading(false)
+    }
+  }, [treeId, selectedNodeId, refreshTree])
+
+  // ── Render ────────────────────────────────────────────────────────────────
+
+  if (error && !treeData) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+        <div style={{ textAlign: 'center', color: '#ef4444', maxWidth: 400 }}>
+          <div style={{ fontSize: 24, marginBottom: 12 }}>⚠</div>
+          <div>{error}</div>
+        </div>
+      </div>
+    )
+  }
+
+  if (!treeData) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+        <div style={{ color: '#6366f1', fontSize: 16 }}>Starting conversation tree…</div>
+      </div>
+    )
+  }
+
+  return (
+    <div style={{ display: 'flex', height: '100%', width: '100%' }}>
+      {/* Tree canvas — 65% */}
+      <div style={{ flex: '0 0 65%', position: 'relative', borderRight: '1px solid #1e293b' }}>
+        {/* Header bar */}
+        <div
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            zIndex: 10,
+            padding: '10px 16px',
+            background: 'rgba(15,17,23,0.85)',
+            backdropFilter: 'blur(8px)',
+            borderBottom: '1px solid #1e293b',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+          }}
+        >
+          <span style={{ fontSize: 16, fontWeight: 700, color: '#e2e8f0' }}>Conversation Tree</span>
+          <span style={{ fontSize: 12, color: '#475569' }}>
+            {Object.keys(treeData.nodes).length} nodes · {treeData.edges.length} edges
+          </span>
+          {error && (
+            <span style={{ marginLeft: 'auto', fontSize: 12, color: '#ef4444' }}>{error}</span>
+          )}
+        </div>
+
+        <ReactFlowProvider>
+          <TreeCanvas
+            treeData={treeData}
+            selectedNodeId={selectedNodeId}
+            onSelectNode={setSelectedNodeId}
+          />
+        </ReactFlowProvider>
+      </div>
+
+      {/* Sidebar — 35% */}
+      <div style={{ flex: '0 0 35%', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        {selectedNodeId ? (
+          <NodeSidebar
+            treeData={treeData}
+            selectedNodeId={selectedNodeId}
+            onSendMessage={handleSendMessage}
+            onBranch={handleBranch}
+            onInjectContext={handleInjectContext}
+            loading={loading}
+          />
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: '#475569', fontSize: 14 }}>
+            Click a node on the tree to begin
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,210 @@
+import { useState, useRef, useEffect } from 'react'
+import type { TreeData, Message } from '../types'
+import ChatInput from './ChatInput'
+
+interface NodeSidebarProps {
+  treeData: TreeData
+  selectedNodeId: string
+  onSendMessage: (content: string) => Promise<void>
+  onBranch: () => Promise<void>
+  onInjectContext: (ctx: string) => Promise<void>
+  loading: boolean
+}
+
+function buildPathMessages(treeData: TreeData, nodeId: string): Array<Message & { injected?: string }> {
+  const path: string[] = []
+  let cur: string | null = nodeId
+  while (cur) {
+    path.unshift(cur)
+    cur = treeData.nodes[cur]?.parent_id ?? null
+  }
+
+  const result: Array<Message & { injected?: string }> = []
+  for (const id of path) {
+    const node = treeData.nodes[id]
+    if (!node) continue
+    if (node.injected_context) {
+      result.push({ role: 'user', content: node.injected_context, injected: 'true' })
+    }
+    for (const m of node.messages) {
+      result.push(m)
+    }
+  }
+  return result
+}
+
+const roleStyle: Record<string, React.CSSProperties> = {
+  user: { background: '#1e293b', borderLeft: '3px solid #10b981' },
+  assistant: { background: '#172033', borderLeft: '3px solid #6366f1' },
+  injected: { background: '#1c1a0f', borderLeft: '3px solid #f59e0b' },
+}
+
+export default function NodeSidebar({
+  treeData,
+  selectedNodeId,
+  onSendMessage,
+  onBranch,
+  onInjectContext,
+  loading,
+}: NodeSidebarProps) {
+  const [injectOpen, setInjectOpen] = useState(false)
+  const [injectText, setInjectText] = useState('')
+  const bottomRef = useRef<HTMLDivElement>(null)
+
+  const messages = buildPathMessages(treeData, selectedNodeId)
+  const node = treeData.nodes[selectedNodeId]
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages.length])
+
+  async function handleInjectSubmit() {
+    const txt = injectText.trim()
+    if (!txt) return
+    await onInjectContext(txt)
+    setInjectText('')
+    setInjectOpen(false)
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+      {/* Header */}
+      <div
+        style={{
+          padding: '14px 16px',
+          borderBottom: '1px solid #1e293b',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexShrink: 0,
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 12, color: '#64748b', marginBottom: 2 }}>Selected node</div>
+          <div style={{ fontSize: 13, color: '#94a3b8', fontFamily: 'monospace' }}>
+            {selectedNodeId.slice(0, 8)}…
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            onClick={onBranch}
+            disabled={loading}
+            style={actionBtn('#10b981')}
+            title="Start a new branch from this node"
+          >
+            ⑂ Branch
+          </button>
+          <button
+            onClick={() => setInjectOpen((v) => !v)}
+            disabled={loading}
+            style={actionBtn('#f59e0b')}
+            title="Inject context and create a new branch"
+          >
+            ⚡ Inject
+          </button>
+        </div>
+      </div>
+
+      {/* Inject context panel */}
+      {injectOpen && (
+        <div
+          style={{
+            padding: '12px 16px',
+            borderBottom: '1px solid #1e293b',
+            background: '#1c1a0f',
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ fontSize: 12, color: '#f59e0b', marginBottom: 8 }}>
+            Inject context — creates a new branch
+          </div>
+          <textarea
+            value={injectText}
+            onChange={(e) => setInjectText(e.target.value)}
+            rows={3}
+            placeholder="e.g. You are a helpful pirate. Speak only in pirate dialect."
+            style={{
+              width: '100%',
+              background: '#0f1117',
+              border: '1px solid #f59e0b55',
+              borderRadius: 6,
+              color: '#e2e8f0',
+              fontSize: 13,
+              padding: '8px 10px',
+              outline: 'none',
+              fontFamily: 'inherit',
+              resize: 'vertical',
+            }}
+          />
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button onClick={handleInjectSubmit} disabled={loading || !injectText.trim()} style={actionBtn('#f59e0b')}>
+              Inject & Branch
+            </button>
+            <button onClick={() => setInjectOpen(false)} style={actionBtn('#475569')}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Message history */}
+      <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {messages.length === 0 && (
+          <div style={{ color: '#475569', fontSize: 13, textAlign: 'center', marginTop: 40 }}>
+            No messages yet. Send one below.
+          </div>
+        )}
+        {messages.map((m, i) => {
+          const isInjected = !!(m as { injected?: string }).injected
+          const style = isInjected ? roleStyle.injected : roleStyle[m.role] ?? roleStyle.user
+          return (
+            <div
+              key={i}
+              style={{
+                ...style,
+                borderRadius: 8,
+                padding: '10px 14px',
+                fontSize: 14,
+                lineHeight: 1.6,
+                color: '#cbd5e1',
+              }}
+            >
+              <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>
+                {isInjected ? '⚡ injected context' : m.role}
+              </div>
+              <div style={{ whiteSpace: 'pre-wrap' }}>{m.content}</div>
+            </div>
+          )
+        })}
+        {loading && (
+          <div style={{ color: '#6366f1', fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>
+            <span style={{ animation: 'spin 1s linear infinite', display: 'inline-block' }}>◌</span>
+            Claude is thinking…
+          </div>
+        )}
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Chat input */}
+      <div style={{ padding: '12px 16px', borderTop: '1px solid #1e293b', flexShrink: 0 }}>
+        <ChatInput onSend={onSendMessage} disabled={loading} />
+      </div>
+
+      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+    </div>
+  )
+}
+
+function actionBtn(color: string): React.CSSProperties {
+  return {
+    background: 'transparent',
+    border: `1px solid ${color}`,
+    borderRadius: 6,
+    color: color,
+    cursor: 'pointer',
+    fontSize: 12,
+    fontWeight: 600,
+    padding: '5px 10px',
+    transition: 'background 0.15s',
+  }
+}
