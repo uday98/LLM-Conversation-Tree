@@ -1,7 +1,7 @@
 import axios from 'axios'
 import type { TreeData, TreeNode } from '../types'
 
-const api = axios.create({ baseURL: '/api' })
+const api = axios.create({ baseURL: import.meta.env.VITE_API_URL ?? '/api' })
 
 export async function createTree(): Promise<{ tree_id: string; root_node_id: string }> {
   const res = await api.post('/tree/create')
