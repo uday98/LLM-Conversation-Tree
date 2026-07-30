@@ -1,0 +1,75 @@
+USER types a message and hits Enter
+│
+└─► ChatInput.tsx
+        onSend(content)          [calls the prop passed down from NodeSidebar]
+│
+└─► NodeSidebar.tsx
+        onSendMessage(content)   [calls the prop passed down from App]
+│
+└─► App.tsx
+        handleSendMessage(content)
+        │  setLoading(true)
+        │
+        ├─► client.ts
+        │       sendMessage(treeId, selectedNodeId, content)
+        │       POST /api/node/{node_id}/message
+        │       body: { tree_id, content }
+        │
+        │         ──── HTTP crosses to Python backend ────
+        │
+        │       main.py
+        │           send_message(node_id, req)
+        │           │
+        │           ├── get_tree(req.tree_id)        look up ConversationTree in memory dict
+        │           ├── tree.add_node(node_id)       create a new child node under the selected node
+        │           ├── child.messages.append(...)   store the user message in the new child node
+        │           │
+        │           ├─► llm.py
+        │           │       call_claude(tree, node_id, content)
+        │           │       │
+        │           │       ├─► tree.py
+        │           │       │       build_context(node_id)
+        │           │       │       │
+        │           │       │       ├── get_path_to_root(node_id)
+        │           │       │       │     walk up parent_id links: node → … → root
+        │           │       │       │     reverse → [root, …, node]
+        │           │       │       │
+        │           │       │       ├── count tokens across every message in the path
+        │           │       │       │     (rough estimate: len(text) / 4)
+        │           │       │       │
+        │           │       │       ├── if total > 3000 tokens:
+        │           │       │       │     early nodes → use cumulative_summary (compressed)
+        │           │       │       │     last 3 nodes → use full messages always
+        │           │       │       │
+        │           │       │       └── _append_node_messages() for each node:
+        │           │       │             if injected_context → prepend as "[INJECTED CONTEXT]: …"
+        │           │       │             append role/content dicts to the flat list
+        │           │       │
+        │           │       ├── context.append({"role":"user","content": content})
+        │           │       │     (the new message goes at the end)
+        │           │       │
+        │           │       └── Anthropic SDK  →  claude-sonnet-4-6
+        │           │             returns assistant text
+        │           │
+        │           ├── child.messages.append(assistant reply)
+        │           └── return child node as JSON
+        │
+        ├─► client.ts  (response received)
+        │       returns { node: TreeNode }
+        │
+        ├─► App.tsx
+        │       refreshTree(treeId)
+        │       │  GET /api/tree/{tree_id}
+        │       │  main.py → get_tree_data() → returns all nodes + edges
+        │       │  setTreeData(data)          re-renders the whole tree
+        │       │
+        │       setSelectedNodeId(node.id)    move selection to the new child node
+        │       setLoading(false)
+        │
+        ├─► TreeCanvas.tsx  re-renders
+        │       dagre re-computes layout with the new node added
+        │       React Flow paints new node + edge on the canvas
+        │
+        └─► NodeSidebar.tsx  re-renders
+                buildPathMessages() walks root → new child
+                displays updated conversation history
