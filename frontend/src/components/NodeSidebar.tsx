@@ -1,6 +1,10 @@
 import { useState, useRef, useEffect } from 'react'
+import ReactMarkdown from 'react-markdown'
 import type { TreeData, Message } from '../types'
 import ChatInput from './ChatInput'
+
+// ~65 chars/sec. Single tunable constant for the typewriter reveal speed.
+const TYPEWRITER_MS_PER_CHAR = 15
 
 interface NodeSidebarProps {
   treeData: TreeData
@@ -9,6 +13,41 @@ interface NodeSidebarProps {
   onBranch: () => Promise<void>
   onInjectContext: (ctx: string) => Promise<void>
   loading: boolean
+  // The user's own message, shown immediately on submit — independent of treeData,
+  // which hasn't been refreshed yet at that point.
+  pendingUserMessage: string | null
+  // The assistant's full reply, already received in full from the backend (there is
+  // no token streaming) but revealed here at a fixed speed. onRevealComplete fires
+  // once, when the reveal reaches the end — App.tsx uses it to refresh treeData and
+  // select the new node, so the canvas node cannot appear before the text finishes.
+  pendingAssistantReply: string | null
+  onRevealComplete: () => void
+}
+
+// Timestamp-based rather than setInterval, so a long reply doesn't drift off pace.
+function useTypewriter(fullText: string | null, msPerChar: number, onDone: () => void): string {
+  const [revealed, setRevealed] = useState('')
+  useEffect(() => {
+    if (fullText === null) {
+      setRevealed('')
+      return
+    }
+    let raf: number
+    const start = performance.now()
+    const tick = (now: number) => {
+      const count = Math.min(fullText.length, Math.floor((now - start) / msPerChar))
+      setRevealed(fullText.slice(0, count))
+      if (count < fullText.length) {
+        raf = requestAnimationFrame(tick)
+      } else {
+        onDone()
+      }
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fullText, msPerChar])
+  return revealed
 }
 
 function buildPathMessages(treeData: TreeData, nodeId: string): Array<Message & { injected?: string }> {
@@ -46,10 +85,15 @@ export default function NodeSidebar({
   onBranch,
   onInjectContext,
   loading,
+  pendingUserMessage,
+  pendingAssistantReply,
+  onRevealComplete,
 }: NodeSidebarProps) {
   const [injectOpen, setInjectOpen] = useState(false)
   const [injectText, setInjectText] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
+
+  const revealed = useTypewriter(pendingAssistantReply, TYPEWRITER_MS_PER_CHAR, onRevealComplete)
 
   const messages = buildPathMessages(treeData, selectedNodeId)
   const node = treeData.nodes[selectedNodeId]
@@ -60,7 +104,7 @@ export default function NodeSidebar({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages.length])
+  }, [messages.length, pendingUserMessage, revealed])
 
   async function handleInjectSubmit() {
     const txt = injectText.trim()
@@ -176,15 +220,39 @@ export default function NodeSidebar({
               <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>
                 {isInjected ? '⚡ injected context' : m.role}
               </div>
-              <div style={{ whiteSpace: 'pre-wrap' }}>{m.content}</div>
+              <div className="markdown-body"><ReactMarkdown>{m.content}</ReactMarkdown></div>
             </div>
           )
         })}
-        {loading && (
-          <div style={{ color: '#6366f1', fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>
-            <span style={{ animation: 'spin 1s linear infinite', display: 'inline-block' }}>◌</span>
-            Claude is thinking…
+
+        {/* Shown immediately on submit, independent of treeData — see App.tsx */}
+        {pendingUserMessage && (
+          <div style={{ ...roleStyle.user, borderRadius: 8, padding: '10px 14px', fontSize: 14, lineHeight: 1.6, color: '#cbd5e1' }}>
+            <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>
+              user
+            </div>
+            <div className="markdown-body">{pendingUserMessage}</div>
           </div>
+        )}
+
+        {/* The reply has already been received in full — this reveals it at a fixed
+            pace. onRevealComplete (fired from useTypewriter above) is what triggers
+            the actual treeData refresh, so the canvas node appears only once this
+            finishes, never before. */}
+        {pendingAssistantReply !== null ? (
+          <div style={{ ...roleStyle.assistant, borderRadius: 8, padding: '10px 14px', fontSize: 14, lineHeight: 1.6, color: '#cbd5e1' }}>
+            <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>
+              assistant
+            </div>
+            <div className="markdown-body"><ReactMarkdown>{revealed}</ReactMarkdown></div>
+          </div>
+        ) : (
+          loading && (
+            <div style={{ color: '#6366f1', fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>
+              <span style={{ animation: 'spin 1s linear infinite', display: 'inline-block' }}>◌</span>
+              Claude is thinking…
+            </div>
+          )
         )}
         <div ref={bottomRef} />
       </div>
@@ -194,7 +262,30 @@ export default function NodeSidebar({
         <ChatInput onSend={onSendMessage} disabled={loading} />
       </div>
 
-      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+      <style>{`
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .markdown-body p { margin: 0 0 8px; }
+        .markdown-body p:last-child { margin-bottom: 0; }
+        .markdown-body ul, .markdown-body ol { margin: 0 0 8px; padding-left: 20px; }
+        .markdown-body li { margin-bottom: 2px; }
+        .markdown-body a { color: #6366f1; }
+        .markdown-body strong { color: #e2e8f0; }
+        .markdown-body code {
+          background: #0f1117;
+          border-radius: 4px;
+          padding: 1px 5px;
+          font-size: 0.9em;
+          font-family: ui-monospace, monospace;
+        }
+        .markdown-body pre {
+          background: #0f1117;
+          border-radius: 6px;
+          padding: 10px 12px;
+          overflow-x: auto;
+          margin: 0 0 8px;
+        }
+        .markdown-body pre code { background: none; padding: 0; }
+      `}</style>
     </div>
   )
 }
