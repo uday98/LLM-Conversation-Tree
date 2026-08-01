@@ -34,6 +34,8 @@ Any node can have one or more string tags. A tag sidebar lists all tags with nod
 
 Add a `tags: list[str]` field to the node model in the backend. Expose three endpoints: `POST /nodes/{id}/tags` to add a tag, `DELETE /nodes/{id}/tags/{tag}` to remove one, `GET /tags` to list all tags with counts. In the frontend, add a tag input on the node detail panel and a tag sidebar. Store tags as a simple JSON array on the node — no separate tags table yet.
 
+**Note on per-turn tagging — may pull this feature earlier.** A node holds a whole exchange, so a `tags` field on the node applies to the user message and the assistant reply *together*. Tagging your own message separately from the assistant's reply requires splitting the exchange into two real nodes in the backend, which rewrites `build_context`, `get_path_to_root`, and every path walk. The "User turns" canvas toggle is **visual only** and does not provide this — it splits cards for display while the data model keeps one node per exchange. If per-turn tagging is wanted, that data model split has to land *before* this feature, moving it earlier than its position in this list implies.
+
 ---
 
 ## Feature 5 — Conversation Panel Scoped to Selected Path ✅ DONE

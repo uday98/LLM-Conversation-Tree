@@ -10,6 +10,8 @@ Heavy backend features are deferred to Branch E so they don't block UI work.
 | `feature/branch-c` | 4 (Tag system) | `tree.py`, `main.py` (new endpoints), `NodeSidebar.tsx`, new tag sidebar | Pending |
 | `feature/branch-d` | 10 (Branch diff view) | New component, `App.tsx` | Pending |
 | `feature/branch-e` | 7 (Undo) + 8 (Summarization) + 9 (Snapshots) | Core backend (`tree.py`, `llm.py`, `main.py`), new frontend panels | Pending — do last |
+| `fix/empty-branch-fill` | Issue 1 — empty branch nodes fill in place instead of spawning children | `main.py`, `tree.py`, `NodeSidebar.tsx` | Merged |
+| `feature/user-turn-nodes` | Issue 2 — "User turns" canvas toggle splitting each exchange into user + assistant cards | `App.tsx`, `TreeCanvas.tsx` | In progress |
 
 ## Conflict Notes
 

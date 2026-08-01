@@ -6,6 +6,7 @@ import {
   MiniMap,
   useNodesState,
   useEdgesState,
+  useReactFlow,
   type Node as RFNode,
   type Edge as RFEdge,
   Handle,
@@ -46,9 +47,9 @@ function roleBorder(role: string, isSelected: boolean, isOnPath: boolean, colorO
 
 // ── Layout ────────────────────────────────────────────────────────────────────
 
-function layoutGraph(rfNodes: RFNode[], rfEdges: RFEdge[]): RFNode[] {
+function layoutGraph(rfNodes: RFNode[], rfEdges: RFEdge[], ranksep = 80): RFNode[] {
   const g = new dagre.graphlib.Graph()
-  g.setGraph({ rankdir: 'TB', ranksep: 80, nodesep: 40 })
+  g.setGraph({ rankdir: 'TB', ranksep, nodesep: 40 })
   g.setDefaultEdgeLabel(() => ({}))
   rfNodes.forEach((n) => g.setNode(n.id, { width: NODE_W, height: NODE_H }))
   rfEdges.forEach((e) => g.setEdge(e.source, e.target))
@@ -84,16 +85,21 @@ interface ConvNodeData extends Record<string, unknown> {
   isOnPath: boolean      // Feature 2: true if on root→selected path
   hasInjected: boolean
   colorOverride?: string // Feature 1: optional per-node color override
+  // Issue 2: the backend node this card belongs to. When user turns are shown a
+  // single backend node is drawn as several cards, so the React Flow node id is a
+  // synthetic display id — every lookup must go through backendId instead.
+  backendId: string
   onSelect: (id: string) => void
 }
 
-function ConvNode({ id, data }: NodeProps) {
+function ConvNode({ data }: NodeProps) {
   const d = data as ConvNodeData
   const opacity = (!d.isSelected && !d.isOnPath) ? 0.3 : 1  // Feature 2: dim off-path
 
   return (
     <div
-      onClick={() => d.onSelect(id)}
+      onClick={() => d.onSelect(d.backendId)}
+      title={d.preview}
       style={{
         width: NODE_W,
         height: NODE_H,
@@ -148,9 +154,15 @@ interface TreeCanvasProps {
   treeData: TreeData
   selectedNodeId: string | null
   onSelectNode: (id: string) => void
+  showUserNodes: boolean   // Issue 2: draw one card per message instead of per node
 }
 
-export default function TreeCanvas({ treeData, selectedNodeId, onSelectNode }: TreeCanvasProps) {
+export default function TreeCanvas({
+  treeData,
+  selectedNodeId,
+  onSelectNode,
+  showUserNodes,
+}: TreeCanvasProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<RFNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<RFEdge>([])
 
@@ -161,47 +173,122 @@ export default function TreeCanvas({ treeData, selectedNodeId, onSelectNode }: T
   )
 
   const buildGraph = useCallback(() => {
-    const rawNodes: RFNode[] = Object.values(treeData.nodes).map((n) => ({
-      id: n.id,
-      type: 'conv',
-      position: { x: 0, y: 0 },
-      data: {
-        preview: n.preview,
-        role: n.last_role,
-        isSelected: n.id === selectedNodeId,
-        isOnPath: ancestorPath.has(n.id),         // Feature 2
-        hasInjected: !!n.injected_context,
-        colorOverride: n.metadata?.color_override, // Feature 1
-        onSelect: onSelectNode,
-      } satisfies ConvNodeData,
-    }))
-
     const hasSelection = selectedNodeId !== null
 
-    const rawEdges: RFEdge[] = treeData.edges.map((e) => {
-      // Feature 2: highlight edges that are on the ancestor path, dim others
-      const onPath = ancestorPath.has(e.source) && ancestorPath.has(e.target)
-      return {
-        id: `${e.source}-${e.target}`,
-        source: e.source,
-        target: e.target,
-        style: {
-          stroke: onPath ? '#60a5fa' : '#334155',
-          strokeWidth: onPath ? 3 : 2,
-          opacity: hasSelection && !onPath ? 0.2 : 1,
-          transition: 'opacity 0.2s, stroke 0.15s',
-        },
-      }
+    // Issue 2: a backend node is split into one card per message when the toggle is
+    // on. Nodes with no messages (the root, an unfilled branch placeholder) always
+    // render as a single card carrying the backend's own label.
+    const isSplit = (n: TreeData['nodes'][string]) =>
+      showUserNodes && n.messages.length > 0
+
+    const displayId = (n: TreeData['nodes'][string], i: number) =>
+      isSplit(n) ? `${n.id}::m${i}` : n.id
+
+    // Structural edges connect the LAST card of the parent to the FIRST card of the
+    // child, so the chain reads parent's reply → child's question.
+    const firstDisplayId = (nodeId: string) => {
+      const n = treeData.nodes[nodeId]
+      return n && isSplit(n) ? `${n.id}::m0` : nodeId
+    }
+    const lastDisplayId = (nodeId: string) => {
+      const n = treeData.nodes[nodeId]
+      return n && isSplit(n) ? `${n.id}::m${n.messages.length - 1}` : nodeId
+    }
+
+    const edgeStyle = (onPath: boolean, internal: boolean) => ({
+      stroke: onPath ? '#60a5fa' : '#334155',
+      strokeWidth: onPath ? 3 : 2,
+      opacity: hasSelection && !onPath ? 0.2 : 1,
+      // Dashed inside a single backend node, solid between nodes
+      ...(internal ? { strokeDasharray: '4 4', strokeWidth: onPath ? 2 : 1.5 } : {}),
+      transition: 'opacity 0.2s, stroke 0.15s',
     })
 
-    const laid = layoutGraph(rawNodes, rawEdges)
+    const rawNodes: RFNode[] = []
+    const rawEdges: RFEdge[] = []
+
+    for (const n of Object.values(treeData.nodes)) {
+      const onPath = ancestorPath.has(n.id)          // Feature 2 — always a backend id
+      const common = {
+        isSelected: n.id === selectedNodeId,          // both halves light up: one node
+        isOnPath: onPath,
+        colorOverride: n.metadata?.color_override,    // Feature 1
+        backendId: n.id,
+        onSelect: onSelectNode,
+      }
+
+      if (!isSplit(n)) {
+        rawNodes.push({
+          id: n.id,
+          type: 'conv',
+          position: { x: 0, y: 0 },
+          data: {
+            // Full text when there are messages; CSS ellipsis handles the width.
+            // Falls back to the backend label for empty nodes ([start], placeholder).
+            preview: n.messages.length ? n.messages[n.messages.length - 1].content : n.preview,
+            role: n.last_role,
+            hasInjected: !!n.injected_context,
+            ...common,
+          } satisfies ConvNodeData,
+        })
+        continue
+      }
+
+      n.messages.forEach((msg, i) => {
+        rawNodes.push({
+          id: displayId(n, i),
+          type: 'conv',
+          position: { x: 0, y: 0 },
+          data: {
+            preview: msg.content,
+            role: msg.role,
+            // Injected context precedes the messages, so badge the first card only
+            hasInjected: i === 0 && !!n.injected_context,
+            ...common,
+          } satisfies ConvNodeData,
+        })
+
+        if (i > 0) {
+          rawEdges.push({
+            id: `${displayId(n, i - 1)}-${displayId(n, i)}`,
+            source: displayId(n, i - 1),
+            target: displayId(n, i),
+            style: edgeStyle(onPath, true),
+          })
+        }
+      })
+    }
+
+    for (const e of treeData.edges) {
+      // Feature 2: on-path test always uses backend ids, never display ids
+      const onPath = ancestorPath.has(e.source) && ancestorPath.has(e.target)
+      const source = lastDisplayId(e.source)
+      const target = firstDisplayId(e.target)
+      rawEdges.push({
+        id: `${source}-${target}`,
+        source,
+        target,
+        style: edgeStyle(onPath, false),
+      })
+    }
+
+    // Tighter ranks when split, otherwise the extra cards make the tree very tall
+    const laid = layoutGraph(rawNodes, rawEdges, showUserNodes ? 50 : 80)
     setNodes(laid)
     setEdges(rawEdges)
-  }, [treeData, selectedNodeId, ancestorPath, onSelectNode, setNodes, setEdges])
+  }, [treeData, selectedNodeId, ancestorPath, onSelectNode, showUserNodes, setNodes, setEdges])
 
   useEffect(() => {
     buildGraph()
   }, [buildGraph])
+
+  // Issue 2: toggling changes the node count sharply, so the mount-time fitView
+  // leaves an awkward viewport. Refit once the new layout has been committed.
+  const { fitView } = useReactFlow()
+  useEffect(() => {
+    const t = setTimeout(() => fitView({ padding: 0.3, duration: 300 }), 50)
+    return () => clearTimeout(t)
+  }, [showUserNodes, fitView])
 
   return (
     <div style={{ width: '100%', height: '100%' }}>

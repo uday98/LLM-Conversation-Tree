@@ -11,6 +11,9 @@ export default function App() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Issue 2: when on, the canvas draws each exchange as a separate user and
+  // assistant card. Off by default so the default view stays compact.
+  const [showUserNodes, setShowUserNodes] = useState(false)
 
   // ── Init ──────────────────────────────────────────────────────────────────
 
@@ -128,6 +131,23 @@ export default function App() {
           <span style={{ fontSize: 12, color: '#475569' }}>
             {Object.keys(treeData.nodes).length} nodes · {treeData.edges.length} edges
           </span>
+          <button
+            onClick={() => setShowUserNodes((v) => !v)}
+            title="Draw each exchange as a separate user and assistant card"
+            style={{
+              background: showUserNodes ? '#10b98122' : 'transparent',
+              border: `1px solid ${showUserNodes ? '#10b981' : '#334155'}`,
+              borderRadius: 6,
+              color: showUserNodes ? '#10b981' : '#64748b',
+              cursor: 'pointer',
+              fontSize: 11,
+              fontWeight: 600,
+              padding: '4px 9px',
+              transition: 'background 0.15s, color 0.15s, border-color 0.15s',
+            }}
+          >
+            {showUserNodes ? '◉' : '○'} User turns
+          </button>
           {error && (
             <span style={{ marginLeft: 'auto', fontSize: 12, color: '#ef4444' }}>{error}</span>
           )}
@@ -138,6 +158,7 @@ export default function App() {
             treeData={treeData}
             selectedNodeId={selectedNodeId}
             onSelectNode={setSelectedNodeId}
+            showUserNodes={showUserNodes}
           />
         </ReactFlowProvider>
       </div>
