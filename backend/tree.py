@@ -39,11 +39,15 @@ class Node:
 
     def last_message_preview(self) -> str:
         # Short string shown on the canvas node card.
-        # Falls back to injected context or "[empty]" if no messages exist yet.
+        # An empty node is either the permanent root or a branch placeholder that
+        # will be filled by the next message — label them differently so the user
+        # knows which one they are looking at.
         if not self.messages:
             if self.injected_context:
                 return f"[Injected] {self.injected_context[:50]}"
-            return "[empty]"
+            if self.parent_id is None:
+                return "[start]"
+            return "Send a message to fill this branch"
         last = self.messages[-1]
         return last.content[:50]
 
