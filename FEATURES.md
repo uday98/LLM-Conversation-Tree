@@ -34,6 +34,8 @@ Any node can have one or more string tags. A tag sidebar lists all tags with nod
 
 Add a `tags: list[str]` field to the node model in the backend. Expose three endpoints: `POST /nodes/{id}/tags` to add a tag, `DELETE /nodes/{id}/tags/{tag}` to remove one, `GET /tags` to list all tags with counts. In the frontend, add a tag input on the node detail panel and a tag sidebar. Store tags as a simple JSON array on the node — no separate tags table yet.
 
+**Note on per-turn tagging — may pull this feature earlier.** A node holds a whole exchange, so a `tags` field on the node applies to the user message and the assistant reply *together*. Tagging your own message separately from the assistant's reply requires splitting the exchange into two real nodes in the backend, which rewrites `build_context`, `get_path_to_root`, and every path walk. The "User turns" canvas toggle is **visual only** and does not provide this — it splits cards for display while the data model keeps one node per exchange. If per-turn tagging is wanted, that data model split has to land *before* this feature, moving it earlier than its position in this list implies.
+
 ---
 
 ## Feature 5 — Conversation Panel Scoped to Selected Path ✅ DONE
@@ -115,3 +117,19 @@ Fix: pass injected context as the API's `system` parameter instead of as a user 
 Let the user customize the interface rather than using the fixed dark theme and fixed layout. Scope still to be defined — candidates include a light/dark theme toggle, adjustable canvas/sidebar split, configurable node size and preview length, and font size controls.
 
 Feature 1's `color_override` field is the existing precedent for user-controlled styling. Purely frontend; no backend work anticipated.
+
+---
+
+## Feature 15 — Injected Context Overhaul
+
+**Own branch. Do not fold into another feature.** Injected context has several problems beyond the system-prompt delivery issue already captured as Feature 13. Feature 13 is the backend half of this and should be done as part of this work, not separately.
+
+Known issues, to be confirmed and extended before implementation starts:
+
+1. **Behaviour injections are ignored.** The full write-up is Feature 13 — injection is delivered as a user-role turn, so the model treats it as data and declines to change behaviour.
+2. **Inject is really "branch with a note".** The button reads as "add context to this node", but `handleInjectContext` in `App.tsx` calls the same `POST /node/{id}/branch` endpoint as the Branch button and creates a new empty child. Users expect injection to apply to where they are, not to spawn a placeholder they then have to fill.
+3. **Cannot inject onto a fresh branch.** Branch and Inject are both disabled on empty nodes (correctly — branching from an empty node is blocked), which means you cannot branch and then add context to that branch without first sending a message.
+4. **The node badge loses the role.** `ConvNode` renders `⚡ injected` *instead of* the role label rather than alongside it, so an injected node no longer shows whether it is a user or assistant turn.
+5. **Only one injection per node.** `injected_context` is a single optional string on `Node`, so a second injection at the same point requires another branch.
+
+Scope, ordering, and which of these are actually worth fixing are all still open — settle that at the start of the branch rather than assuming this list is complete or correct.
