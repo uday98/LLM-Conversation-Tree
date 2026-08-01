@@ -81,3 +81,37 @@ Add a `snapshots` store in the backend. A snapshot captures: timestamp, commit m
 Select any two nodes and view a side-by-side comparison of what the LLM said under each context path, with their shared ancestor shown above.
 
 Add a diff view mode to the frontend. The user selects two nodes via shift-click. The frontend computes the lowest common ancestor (LCA) by walking both parent chains until they intersect. Display three panels: the shared ancestor path, branch A's divergent path, branch B's divergent path. Each panel reuses the conversation panel component from Feature 5. No backend changes needed if all node data is already client-side.
+
+---
+
+## Feature 11 — Per-Node Model Switching
+
+Each node records which model produced it, and the user picks the model per message instead of always using one hardcoded default. Different branches of the same tree can then run on different models, and the canvas can show which model answered where.
+
+The model is currently fixed at `MODEL = "claude-sonnet-4-6"` in `llm.py`. The hook already exists: `send_message` writes `child.metadata["model"]`, but with a hardcoded literal. Make the model an optional field on `MessageRequest`, thread it through `call_claude`, fall back to the current default when absent, and store the model actually used in `metadata`. Add a model picker next to the chat input and a small model badge on the node card.
+
+---
+
+## Feature 12 — Routing
+
+Automatically choose the model (and potentially the branch target) for a message rather than always using the selected node's default — e.g. route cheap follow-ups to a smaller model and hard reasoning to a larger one.
+
+Depends on Feature 11 for per-node model selection and on Feature 3 for token counts to make routing decisions against. Scope still to be defined.
+
+---
+
+## Feature 13 — Deliver Injected Context as a System Prompt
+
+Injected context currently only works for *information*, not for *behaviour*. Confirmed by testing: injecting "You are a pirate. Speak only in pirate dialect." and then asking a question produces a reply that explicitly declines — "I don't follow instructions embedded in user messages that try to redefine my behavior."
+
+The cause is in `_append_node_messages` in `tree.py`, which emits the injection as a **user-role** message prefixed `[INJECTED CONTEXT]:`. The model correctly treats user-role text as data rather than instructions, so persona and behaviour injections get ignored while factual injections ("assume the database is Postgres") still work.
+
+Fix: pass injected context as the API's `system` parameter instead of as a user turn. `build_context` must then return the system string alongside the message list rather than just a list, and `call_claude` must forward it to `messages.create(system=...)`. Where a path contains several injections, concatenate them in root-to-node order. This changes the return shape of `build_context`, the most sensitive function in the backend — schedule it with Branch E's context work, not before.
+
+---
+
+## Feature 14 — UI Customization
+
+Let the user customize the interface rather than using the fixed dark theme and fixed layout. Scope still to be defined — candidates include a light/dark theme toggle, adjustable canvas/sidebar split, configurable node size and preview length, and font size controls.
+
+Feature 1's `color_override` field is the existing precedent for user-controlled styling. Purely frontend; no backend work anticipated.

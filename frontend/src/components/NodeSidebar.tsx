@@ -54,6 +54,10 @@ export default function NodeSidebar({
   const messages = buildPathMessages(treeData, selectedNodeId)
   const node = treeData.nodes[selectedNodeId]
 
+  // The backend rejects branching from an empty node — it would just produce a
+  // second placeholder under the first. Disable the buttons so that never happens.
+  const isEmpty = !node?.messages?.length
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length])
@@ -88,17 +92,17 @@ export default function NodeSidebar({
         <div style={{ display: 'flex', gap: 8 }}>
           <button
             onClick={onBranch}
-            disabled={loading}
-            style={actionBtn('#10b981')}
-            title="Start a new branch from this node"
+            disabled={loading || isEmpty}
+            style={actionBtn('#10b981', loading || isEmpty)}
+            title={isEmpty ? 'Send a message here first' : 'Start a new branch from this node'}
           >
             ⑂ Branch
           </button>
           <button
             onClick={() => setInjectOpen((v) => !v)}
-            disabled={loading}
-            style={actionBtn('#f59e0b')}
-            title="Inject context and create a new branch"
+            disabled={loading || isEmpty}
+            style={actionBtn('#f59e0b', loading || isEmpty)}
+            title={isEmpty ? 'Send a message here first' : 'Inject context and create a new branch'}
           >
             ⚡ Inject
           </button>
@@ -106,7 +110,7 @@ export default function NodeSidebar({
       </div>
 
       {/* Inject context panel */}
-      {injectOpen && (
+      {injectOpen && !isEmpty && (
         <div
           style={{
             padding: '12px 16px',
@@ -195,16 +199,16 @@ export default function NodeSidebar({
   )
 }
 
-function actionBtn(color: string): React.CSSProperties {
+function actionBtn(color: string, disabled = false): React.CSSProperties {
   return {
     background: 'transparent',
-    border: `1px solid ${color}`,
+    border: `1px solid ${disabled ? '#334155' : color}`,
     borderRadius: 6,
-    color: color,
-    cursor: 'pointer',
+    color: disabled ? '#475569' : color,
+    cursor: disabled ? 'not-allowed' : 'pointer',
     fontSize: 12,
     fontWeight: 600,
     padding: '5px 10px',
-    transition: 'background 0.15s',
+    transition: 'background 0.15s, color 0.15s, border-color 0.15s',
   }
 }

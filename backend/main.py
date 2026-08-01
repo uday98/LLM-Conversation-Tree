@@ -84,18 +84,25 @@ def send_message(node_id: str, req: MessageRequest):
     if node_id not in tree.nodes:
         raise HTTPException(status_code=404, detail=f"Node {node_id!r} not found")
 
-    parent_node = tree.nodes[node_id]
+    target = tree.nodes[node_id]
 
-    # Create a child node that holds this exchange
-    child = tree.add_node(parent_id=node_id)
+    # A non-root node with no messages is a branch placeholder waiting for its first
+    # exchange — fill it in place instead of hanging another child off it. The root
+    # is exempt: it stays empty permanently as the "start" node.
+    # Branching from an empty node is rejected below, so an empty non-root node is
+    # guaranteed to have no children and filling it cannot rewrite a child's context.
+    is_empty_branch = target.parent_id is not None and not target.messages
+    child = target if is_empty_branch else tree.add_node(parent_id=node_id)
 
-    # Store the user message
-    child.messages.append(Message(role="user", content=req.content))
-
-    # Build context from root → parent, then call Claude with the user message
+    # Call Claude BEFORE storing anything. When filling in place `child` is `target`,
+    # which build_context walks over — appending first would put the user message in
+    # the context and call_claude would append it a second time (see llm.py).
+    # Passing node_id unchanged is correct for both cases: for a new child it walks
+    # root → parent, and when filling it also picks up the placeholder's own
+    # injected_context, which building from parent_id would silently skip.
     assistant_text = call_claude(tree, node_id, req.content)
 
-    # Store assistant reply in the same child node
+    child.messages.append(Message(role="user", content=req.content))
     child.messages.append(Message(role="assistant", content=assistant_text))
 
     child.metadata["model"] = "claude-sonnet-4-6"
@@ -114,6 +121,16 @@ def branch_node(node_id: str, req: BranchRequest):
     tree = get_tree(req.tree_id)
     if node_id not in tree.nodes:
         raise HTTPException(status_code=404, detail=f"Node {node_id!r} not found")
+
+    # Branching from an empty node is meaningless — it would produce a second
+    # placeholder under the first. This also keeps the invariant that an empty
+    # non-root node never has children, which send_message relies on.
+    # Covers Inject too: the frontend routes it through this same endpoint.
+    if not tree.nodes[node_id].messages:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot branch from an empty node — send a message here first.",
+        )
 
     new_node = tree.branch_from(node_id, injected_context=req.injected_context)
     return {
