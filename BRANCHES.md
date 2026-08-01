@@ -1,0 +1,19 @@
+# Branch Strategy
+
+Each branch group is independently testable and merges cleanly into main.
+Heavy backend features are deferred to Branch E so they don't block UI work.
+
+| Branch | Features | Touches | Status |
+|--------|----------|---------|--------|
+| `feature/branch-a` | 1 (Node coloring) + 2 (Path highlighter) | `TreeCanvas.tsx` only | In progress |
+| `feature/branch-b` | 3 (Token count badge) | `tree.py`, `llm.py`, `main.py`, `TreeCanvas.tsx`, `NodeSidebar.tsx` | Pending |
+| `feature/branch-c` | 4 (Tag system) | `tree.py`, `main.py` (new endpoints), `NodeSidebar.tsx`, new tag sidebar | Pending |
+| `feature/branch-d` | 10 (Branch diff view) | New component, `App.tsx` | Pending |
+| `feature/branch-e` | 7 (Undo) + 8 (Summarization) + 9 (Snapshots) | Core backend (`tree.py`, `llm.py`, `main.py`), new frontend panels | Pending — do last |
+
+## Conflict Notes
+
+- Branches A, B, C, D can be developed independently and merged in any order.
+- Branch E must come after A–D are merged — it touches `tree.py` and `main.py` heavily.
+- Features 1 and 2 share `TreeCanvas.tsx` — done together on Branch A to avoid merge conflicts.
+- Features 5 and 6 are already implemented in `main` (marked ✅ in FEATURES.md).
