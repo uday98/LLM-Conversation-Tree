@@ -13,7 +13,10 @@ Heavy backend features are deferred to Branch E so they don't block UI work.
 | `fix/empty-branch-fill` | Issue 1 — empty branch nodes fill in place instead of spawning children | `main.py`, `tree.py`, `NodeSidebar.tsx` | Merged |
 | `feature/user-turn-nodes` | Issue 2 — "User turns" canvas toggle splitting each exchange into user + assistant cards | `App.tsx`, `TreeCanvas.tsx` | Merged |
 | `fix/preserve-node-layout` | Issue 3 — manual node positions survive selection/branch/inject/toggle; Auto-arrange button | `App.tsx`, `TreeCanvas.tsx` | Merged (into `feature/user-turn-nodes`, then `main`) |
+| `feature/chat-markdown-typewriter` | Markdown rendering + typewriter reveal for assistant replies | `NodeSidebar.tsx`, `App.tsx`, `package.json` | Awaiting merge into `main` |
 | _unnamed_ | 15 (Injected context overhaul, includes 13) | `tree.py`, `llm.py`, `main.py`, `App.tsx`, `NodeSidebar.tsx` | Pending — own branch, scope not settled |
+| _unnamed_ | 16 (Reconnect on backend restart) | `App.tsx` | Pending |
+| _unnamed_ | 17 (Dependency vulnerabilities — `npm audit fix`) | `package.json`, `package-lock.json` | Pending |
 
 ## Conflict Notes
 
