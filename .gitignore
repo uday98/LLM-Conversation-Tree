@@ -28,6 +28,7 @@ backend/MANIFEST
 backend/.env
 backend/.env.local
 backend/.vscode/
+backend/uvicorn.log
 
 # Frontend (Node.js)
 frontend/node_modules/
@@ -43,6 +44,7 @@ frontend/yarn-error.log*
 frontend/pnpm-debug.log*
 frontend/*.tsbuildinfo
 frontend/.vscode/
+frontend/vite.log
 
 # IDE & Editor
 .vscode/
