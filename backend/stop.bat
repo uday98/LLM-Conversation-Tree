@@ -1,7 +1,12 @@
 @echo off
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr "127.0.0.1:8000" ^| findstr "LISTENING"') do (
-    echo Killing PID %%a on port 8000
-    taskkill /PID %%a /F
-    exit /b
+setlocal enabledelayedexpansion
+set found=0
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr "LISTENING" ^| findstr ":8000 "') do (
+    if not "!seen_%%a!"=="1" (
+        set seen_%%a=1
+        set found=1
+        echo Killing PID %%a on port 8000
+        taskkill /PID %%a /F
+    )
 )
-echo No server found on port 8000
+if !found!==0 echo No server found on port 8000
