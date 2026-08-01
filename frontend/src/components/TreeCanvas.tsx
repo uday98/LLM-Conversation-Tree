@@ -309,19 +309,17 @@ export default function TreeCanvas({
     }
 
     // ── Placement ────────────────────────────────────────────────────────────
-    // A structural reset means every display id changed shape (the split toggle) or
-    // the user explicitly asked for a clean slate (Auto-arrange). Only then is a
-    // full dagre pass correct — it is a global re-optimisation and would otherwise
-    // discard manual arrangement.
-    const structuralReset =
-      !hasLaidOutRef.current ||
-      prevSplitRef.current !== showUserNodes ||
-      prevLayoutVersionRef.current !== layoutVersion
+    // Only a first render or an explicit Auto-arrange justifies a full dagre pass —
+    // it is a global re-optimisation and discards manual arrangement. The split
+    // toggle does NOT: it migrates existing positions instead (see below).
+    const firstRender = !hasLaidOutRef.current
+    const versionChanged = prevLayoutVersionRef.current !== layoutVersion
+    const splitChanged = prevSplitRef.current !== showUserNodes
     prevSplitRef.current = showUserNodes
     prevLayoutVersionRef.current = layoutVersion
     hasLaidOutRef.current = true
 
-    if (structuralReset) {
+    if (firstRender || versionChanged) {
       // Tighter ranks when split, otherwise the extra cards make the tree very tall
       const laid = layoutGraph(rawNodes, rawEdges, showUserNodes ? 50 : 80)
       positionsRef.current = {}
@@ -329,6 +327,56 @@ export default function TreeCanvas({
       setNodes(laid)
       setEdges(rawEdges)
       return
+    }
+
+    // Toggling the split changes every display id's shape, so a naive cache lookup
+    // would miss everything and the arrangement would be lost. Instead migrate the
+    // cache across the shape change: keep each node's x and relative structure, and
+    // make room for the extra cards by pushing every node down by the height its
+    // ancestors gained. Splitting adds that shift, collapsing subtracts the same
+    // amount, so a round trip returns to exactly where it started.
+    if (splitChanged) {
+      const step = NODE_H + NODE_GAP
+      // Extra cards a node contributes beyond one: a 2-message node adds 1 row
+      const extraRows = (nodeId: string) => {
+        const n = treeData.nodes[nodeId]
+        return n && n.messages.length > 0 ? n.messages.length - 1 : 0
+      }
+      // Total rows added by everything above this node
+      const ancestorShift = (nodeId: string) => {
+        let shift = 0
+        let cur = treeData.nodes[nodeId]?.parent_id ?? null
+        while (cur) {
+          shift += extraRows(cur) * step
+          cur = treeData.nodes[cur]?.parent_id ?? null
+        }
+        return shift
+      }
+
+      const migrated: Record<string, { x: number; y: number }> = {}
+      for (const n of Object.values(treeData.nodes)) {
+        const shift = ancestorShift(n.id)
+        if (showUserNodes) {
+          const old = positionsRef.current[n.id]        // was a single bare card
+          if (!old) continue
+          if (n.messages.length > 0) {
+            n.messages.forEach((_, i) => {
+              migrated[`${n.id}::m${i}`] = { x: old.x, y: old.y + shift + i * step }
+            })
+          } else {
+            migrated[n.id] = { x: old.x, y: old.y + shift }
+          }
+        } else {
+          // Collapsing: the node returns to where its first card sat, un-shifted
+          const src =
+            n.messages.length > 0
+              ? positionsRef.current[`${n.id}::m0`]
+              : positionsRef.current[n.id]
+          if (!src) continue
+          migrated[n.id] = { x: src.x, y: src.y - shift }
+        }
+      }
+      positionsRef.current = migrated
     }
 
     // Incremental update: dagre is not consulted at all. Anything already known keeps
@@ -400,15 +448,15 @@ export default function TreeCanvas({
     buildGraph()
   }, [buildGraph])
 
-  // Refit only after a structural reset — toggling changes the node count sharply and
-  // Auto-arrange repositions everything, so both need a new viewport. Deliberately not
-  // keyed on treeData or selection: refitting on those would fight the user's own
-  // panning and zooming.
+  // Refit ONLY on an explicit Auto-arrange. Not on the split toggle, not on selection,
+  // not on data changes — the viewport belongs to the user, and moving it under them is
+  // exactly as disruptive as moving their nodes. React Flow's own Fit View control is
+  // there when they want it.
   const { fitView } = useReactFlow()
   useEffect(() => {
     const t = setTimeout(() => fitView({ padding: 0.3, duration: 300 }), 50)
     return () => clearTimeout(t)
-  }, [showUserNodes, layoutVersion, fitView])
+  }, [layoutVersion, fitView])
 
   return (
     <div style={{ width: '100%', height: '100%' }}>
