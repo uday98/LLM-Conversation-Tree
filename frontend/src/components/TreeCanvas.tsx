@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   ReactFlow,
   Background,
@@ -9,6 +9,7 @@ import {
   useReactFlow,
   type Node as RFNode,
   type Edge as RFEdge,
+  type NodeChange,
   Handle,
   Position,
   type NodeProps,
@@ -19,6 +20,7 @@ import type { TreeData } from '../types'
 
 const NODE_W = 200
 const NODE_H = 70
+const NODE_GAP = 40   // vertical gap used when placing a new node below its anchor
 
 // ── Feature 1: role → background color ───────────────────────────────────────
 const ROLE_BG: Record<string, string> = {
@@ -155,6 +157,7 @@ interface TreeCanvasProps {
   selectedNodeId: string | null
   onSelectNode: (id: string) => void
   showUserNodes: boolean   // Issue 2: draw one card per message instead of per node
+  layoutVersion: number    // bumped by Auto-arrange to force a full dagre re-layout
 }
 
 export default function TreeCanvas({
@@ -162,9 +165,37 @@ export default function TreeCanvas({
   selectedNodeId,
   onSelectNode,
   showUserNodes,
+  layoutVersion,
 }: TreeCanvasProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<RFNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<RFEdge>([])
+
+  // Last known position of every DISPLAY node (bare backend id when unsplit,
+  // `${id}::m${i}` when split). Dagre has no memory of manual drags, and setNodes
+  // replaces the array wholesale, so without this every re-render — including a
+  // plain selection change — would snap the user's arrangement back to default.
+  // In-memory only: a page reload starts from a fresh dagre layout.
+  const positionsRef = useRef<Record<string, { x: number; y: number }>>({})
+
+  // A full dagre re-layout is correct only on a structural reset: the split toggle
+  // (every display id changes shape) or an explicit Auto-arrange. Everything else —
+  // selection, branch, inject, send — must preserve what the user arranged.
+  const prevSplitRef = useRef(showUserNodes)
+  const prevLayoutVersionRef = useRef(layoutVersion)
+  const hasLaidOutRef = useRef(false)
+
+  // Record drags so a manually moved node keeps its position on the next rebuild
+  const handleNodesChange = useCallback(
+    (changes: NodeChange[]) => {
+      onNodesChange(changes)
+      for (const c of changes) {
+        if (c.type === 'position' && c.position) {
+          positionsRef.current[c.id] = c.position
+        }
+      }
+    },
+    [onNodesChange]
+  )
 
   // Feature 2: recompute ancestor set whenever selection changes
   const ancestorPath = useMemo(
@@ -206,6 +237,9 @@ export default function TreeCanvas({
 
     const rawNodes: RFNode[] = []
     const rawEdges: RFEdge[] = []
+    // display id → which backend node and message it belongs to, so placement never
+    // has to parse an id string apart
+    const metaById = new Map<string, { backendId: string; msgIndex: number | null }>()
 
     for (const n of Object.values(treeData.nodes)) {
       const onPath = ancestorPath.has(n.id)          // Feature 2 — always a backend id
@@ -218,6 +252,7 @@ export default function TreeCanvas({
       }
 
       if (!isSplit(n)) {
+        metaById.set(n.id, { backendId: n.id, msgIndex: null })
         rawNodes.push({
           id: n.id,
           type: 'conv',
@@ -235,6 +270,7 @@ export default function TreeCanvas({
       }
 
       n.messages.forEach((msg, i) => {
+        metaById.set(displayId(n, i), { backendId: n.id, msgIndex: i })
         rawNodes.push({
           id: displayId(n, i),
           type: 'conv',
@@ -272,30 +308,162 @@ export default function TreeCanvas({
       })
     }
 
-    // Tighter ranks when split, otherwise the extra cards make the tree very tall
-    const laid = layoutGraph(rawNodes, rawEdges, showUserNodes ? 50 : 80)
-    setNodes(laid)
+    // ── Placement ────────────────────────────────────────────────────────────
+    // Only a first render or an explicit Auto-arrange justifies a full dagre pass —
+    // it is a global re-optimisation and discards manual arrangement. The split
+    // toggle does NOT: it migrates existing positions instead (see below).
+    const firstRender = !hasLaidOutRef.current
+    const versionChanged = prevLayoutVersionRef.current !== layoutVersion
+    const splitChanged = prevSplitRef.current !== showUserNodes
+    prevSplitRef.current = showUserNodes
+    prevLayoutVersionRef.current = layoutVersion
+    hasLaidOutRef.current = true
+
+    if (firstRender || versionChanged) {
+      // Tighter ranks when split, otherwise the extra cards make the tree very tall
+      const laid = layoutGraph(rawNodes, rawEdges, showUserNodes ? 50 : 80)
+      positionsRef.current = {}
+      for (const n of laid) positionsRef.current[n.id] = n.position
+      setNodes(laid)
+      setEdges(rawEdges)
+      return
+    }
+
+    // Toggling the split changes every display id's shape, so a naive cache lookup
+    // would miss everything and the arrangement would be lost. Instead migrate the
+    // cache across the shape change: keep each node's x and relative structure, and
+    // make room for the extra cards by pushing every node down by the height its
+    // ancestors gained. Splitting adds that shift, collapsing subtracts the same
+    // amount, so a round trip returns to exactly where it started.
+    if (splitChanged) {
+      const step = NODE_H + NODE_GAP
+      // Extra cards a node contributes beyond one: a 2-message node adds 1 row
+      const extraRows = (nodeId: string) => {
+        const n = treeData.nodes[nodeId]
+        return n && n.messages.length > 0 ? n.messages.length - 1 : 0
+      }
+      // Total rows added by everything above this node
+      const ancestorShift = (nodeId: string) => {
+        let shift = 0
+        let cur = treeData.nodes[nodeId]?.parent_id ?? null
+        while (cur) {
+          shift += extraRows(cur) * step
+          cur = treeData.nodes[cur]?.parent_id ?? null
+        }
+        return shift
+      }
+
+      const migrated: Record<string, { x: number; y: number }> = {}
+      for (const n of Object.values(treeData.nodes)) {
+        const shift = ancestorShift(n.id)
+        if (showUserNodes) {
+          const old = positionsRef.current[n.id]        // was a single bare card
+          if (!old) continue
+          if (n.messages.length > 0) {
+            n.messages.forEach((_, i) => {
+              migrated[`${n.id}::m${i}`] = { x: old.x, y: old.y + shift + i * step }
+            })
+          } else {
+            migrated[n.id] = { x: old.x, y: old.y + shift }
+          }
+        } else {
+          // Collapsing: the node returns to where its first card sat, un-shifted
+          const src =
+            n.messages.length > 0
+              ? positionsRef.current[`${n.id}::m0`]
+              : positionsRef.current[n.id]
+          if (!src) continue
+          migrated[n.id] = { x: src.x, y: src.y - shift }
+        }
+      }
+      positionsRef.current = migrated
+    }
+
+    // Incremental update: dagre is not consulted at all. Anything already known keeps
+    // its exact position; anything new is placed relative to the node it descends
+    // from, the way graph editors spawn a node next to the pin it came from. The new
+    // node is independent from that point on — this is only its birth position.
+    const place = (id: string): { x: number; y: number } => {
+      const known = positionsRef.current[id]
+      if (known) return known
+
+      const meta = metaById.get(id)
+      if (!meta) return { x: 0, y: 0 }
+
+      // A later card in the same node stacks under the previous one
+      if (meta.msgIndex !== null && meta.msgIndex > 0) {
+        const prev = place(`${meta.backendId}::m${meta.msgIndex - 1}`)
+        const pos = { x: prev.x, y: prev.y + NODE_H + NODE_GAP }
+        positionsRef.current[id] = pos
+        return pos
+      }
+
+      // Placeholder filled in place: send_message reuses the same backend id, so a
+      // node that was one bare card becomes two split cards without the toggle ever
+      // changing. Grow it where it already sits rather than teleporting to the parent.
+      if (meta.msgIndex === 0) {
+        const bare = positionsRef.current[meta.backendId]
+        if (bare) {
+          positionsRef.current[id] = bare
+          return bare
+        }
+      }
+
+      const parentId = treeData.nodes[meta.backendId]?.parent_id
+      const anchor = parentId ? positionsRef.current[lastDisplayId(parentId)] : undefined
+      if (!anchor) {
+        const pos = { x: 0, y: 0 }
+        positionsRef.current[id] = pos
+        return pos
+      }
+
+      // Fan siblings out horizontally so a second branch off the same parent does not
+      // land exactly on top of the first
+      const siblings = parentId ? treeData.nodes[parentId]?.children ?? [] : []
+      const placedSiblings = siblings.filter(
+        (sid) => sid !== meta.backendId && positionsRef.current[firstDisplayId(sid)] !== undefined
+      ).length
+      const pos = {
+        x: anchor.x + placedSiblings * (NODE_W + NODE_GAP),
+        y: anchor.y + NODE_H + NODE_GAP,
+      }
+      positionsRef.current[id] = pos
+      return pos
+    }
+
+    setNodes(rawNodes.map((n) => ({ ...n, position: place(n.id) })))
     setEdges(rawEdges)
-  }, [treeData, selectedNodeId, ancestorPath, onSelectNode, showUserNodes, setNodes, setEdges])
+  }, [
+    treeData,
+    selectedNodeId,
+    ancestorPath,
+    onSelectNode,
+    showUserNodes,
+    layoutVersion,
+    setNodes,
+    setEdges,
+  ])
 
   useEffect(() => {
     buildGraph()
   }, [buildGraph])
 
-  // Issue 2: toggling changes the node count sharply, so the mount-time fitView
-  // leaves an awkward viewport. Refit once the new layout has been committed.
+  // Refit ONLY on an explicit Auto-arrange. Not on the split toggle, not on selection,
+  // not on data changes — the viewport belongs to the user, and moving it under them is
+  // exactly as disruptive as moving their nodes. React Flow's own Fit View control is
+  // there when they want it.
   const { fitView } = useReactFlow()
   useEffect(() => {
     const t = setTimeout(() => fitView({ padding: 0.3, duration: 300 }), 50)
     return () => clearTimeout(t)
-  }, [showUserNodes, fitView])
+  }, [layoutVersion, fitView])
 
   return (
     <div style={{ width: '100%', height: '100%' }}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
-        onNodesChange={onNodesChange}
+        onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         nodeTypes={nodeTypes}
         fitView
