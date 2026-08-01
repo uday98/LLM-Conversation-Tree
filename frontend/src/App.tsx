@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import type { TreeData } from './types'
 import { createTree, getTree, sendMessage, branchNode } from './api/client'
@@ -17,6 +17,13 @@ export default function App() {
   // Bumped by Auto-arrange. Manual node positions are otherwise preserved across
   // selection, branch and inject, so this is the only way to force a clean layout.
   const [layoutVersion, setLayoutVersion] = useState(0)
+  // The user's own message, shown immediately on submit — before treeData reflects it.
+  const [pendingUserMessage, setPendingUserMessage] = useState<string | null>(null)
+  // The assistant's full reply, already received from the backend but revealed to the
+  // user at a fixed pace by NodeSidebar. The node this reply belongs to is held here
+  // too, since it isn't selected/shown until the reveal finishes.
+  const [pendingAssistantReply, setPendingAssistantReply] = useState<string | null>(null)
+  const pendingNodeIdRef = useRef<string | null>(null)
 
   // ── Init ──────────────────────────────────────────────────────────────────
 
@@ -47,16 +54,35 @@ export default function App() {
     if (!treeId || !selectedNodeId) return
     setLoading(true)
     setError(null)
+    setPendingUserMessage(content)   // shown immediately, independent of treeData
     try {
       const { node } = await sendMessage(treeId, selectedNodeId, content)
-      const data = await refreshTree(treeId)
-      setSelectedNodeId(node.id)
+      // node.messages is always exactly [user, assistant] here — true for a freshly
+      // created child and for a placeholder filled in place (Issue 1), since both
+      // start from zero prior messages.
+      pendingNodeIdRef.current = node.id
+      setPendingAssistantReply(node.messages[node.messages.length - 1].content)
+      // loading stays true and refreshTree is deferred to handleRevealComplete below:
+      // the canvas node must not appear until the reply finishes typing out.
     } catch (e: any) {
       setError(e?.response?.data?.detail ?? 'Failed to send message')
-    } finally {
+      setPendingUserMessage(null)
       setLoading(false)
     }
-  }, [treeId, selectedNodeId, refreshTree])
+  }, [treeId, selectedNodeId])
+
+  // Fired once by NodeSidebar's typewriter when the reply has finished revealing.
+  const handleRevealComplete = useCallback(async () => {
+    const nodeId = pendingNodeIdRef.current
+    if (treeId && nodeId) {
+      await refreshTree(treeId)
+      setSelectedNodeId(nodeId)
+    }
+    setPendingUserMessage(null)
+    setPendingAssistantReply(null)
+    pendingNodeIdRef.current = null
+    setLoading(false)
+  }, [treeId, refreshTree])
 
   const handleBranch = useCallback(async () => {
     if (!treeId || !selectedNodeId) return
@@ -194,6 +220,9 @@ export default function App() {
             onBranch={handleBranch}
             onInjectContext={handleInjectContext}
             loading={loading}
+            pendingUserMessage={pendingUserMessage}
+            pendingAssistantReply={pendingAssistantReply}
+            onRevealComplete={handleRevealComplete}
           />
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: '#475569', fontSize: 14 }}>

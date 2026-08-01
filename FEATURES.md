@@ -133,3 +133,33 @@ Known issues, to be confirmed and extended before implementation starts:
 5. **Only one injection per node.** `injected_context` is a single optional string on `Node`, so a second injection at the same point requires another branch.
 
 Scope, ordering, and which of these are actually worth fixing are all still open — settle that at the start of the branch rather than assuming this list is complete or correct.
+
+---
+
+## Feature 16 — Reconnect When the Backend Restarts Mid-Session
+
+`trees` in `main.py` is in-memory only (by design, per `CLAUDE.md`) — restarting the backend
+drops every tree. The frontend has no handling for this: it keeps the now-dead `treeId` from
+`App.tsx` state, and every subsequent request 404s with `Tree '...' not found`, surfaced through
+the generic error banner with no path back to a working session short of a manual page reload.
+
+Found while verifying `feature/chat-markdown-typewriter` — restarted the backend mid-session to
+pick up a dependency change, then every action failed with that 404 until the page was reloaded
+by hand.
+
+Fix direction: on a 404 from any tree-scoped endpoint, `App.tsx` should treat it as "the backend
+forgot this session" and transparently call `createTree()` again rather than showing a dead-end
+error — the in-memory design means the old tree is unrecoverable regardless, so silently
+starting fresh is strictly better than a manual reload. Needs a decision on whether to just
+recreate silently or tell the user their tree was lost first, since the old conversation history
+is gone either way.
+
+---
+
+## Feature 17 — Dependency Vulnerabilities
+
+`npm install` surfaces 5 pre-existing high-severity advisories, none introduced by any feature
+branch — all in transitive/direct deps already in `package.json` before this tracking started:
+`axios`, `vite`, `postcss`, `@babel/core`. `npm audit fix` resolves them but can bump majors
+(vite in particular), which has its own blast radius and deserves a dedicated look rather than
+riding along with an unrelated feature commit.
