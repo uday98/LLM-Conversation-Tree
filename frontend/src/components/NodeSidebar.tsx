@@ -1,7 +1,9 @@
 import { useState, useRef, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
-import type { TreeData, Message } from '../types'
+import type { TreeData } from '../types'
 import ChatInput from './ChatInput'
+import { useTypewriter } from '../hooks/useTypewriter'
+import { buildPathMessages } from '../lib/path'
 
 // ~65 chars/sec. Single tunable constant for the typewriter reveal speed.
 const TYPEWRITER_MS_PER_CHAR = 15
@@ -22,54 +24,6 @@ interface NodeSidebarProps {
   // select the new node, so the canvas node cannot appear before the text finishes.
   pendingAssistantReply: string | null
   onRevealComplete: () => void
-}
-
-// Timestamp-based rather than setInterval, so a long reply doesn't drift off pace.
-function useTypewriter(fullText: string | null, msPerChar: number, onDone: () => void): string {
-  const [revealed, setRevealed] = useState('')
-  useEffect(() => {
-    if (fullText === null) {
-      setRevealed('')
-      return
-    }
-    let raf: number
-    const start = performance.now()
-    const tick = (now: number) => {
-      const count = Math.min(fullText.length, Math.floor((now - start) / msPerChar))
-      setRevealed(fullText.slice(0, count))
-      if (count < fullText.length) {
-        raf = requestAnimationFrame(tick)
-      } else {
-        onDone()
-      }
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fullText, msPerChar])
-  return revealed
-}
-
-function buildPathMessages(treeData: TreeData, nodeId: string): Array<Message & { injected?: string }> {
-  const path: string[] = []
-  let cur: string | null = nodeId
-  while (cur) {
-    path.unshift(cur)
-    cur = treeData.nodes[cur]?.parent_id ?? null
-  }
-
-  const result: Array<Message & { injected?: string }> = []
-  for (const id of path) {
-    const node = treeData.nodes[id]
-    if (!node) continue
-    if (node.injected_context) {
-      result.push({ role: 'user', content: node.injected_context, injected: 'true' })
-    }
-    for (const m of node.messages) {
-      result.push(m)
-    }
-  }
-  return result
 }
 
 const roleStyle: Record<string, React.CSSProperties> = {

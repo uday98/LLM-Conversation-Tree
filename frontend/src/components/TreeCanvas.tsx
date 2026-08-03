@@ -15,68 +15,12 @@ import {
   type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import dagre from 'dagre'
 import type { TreeData } from '../types'
+import { NODE_W, NODE_H, layoutGraph } from '../lib/layout'
+import { getAncestorPath } from '../lib/path'
+import { ROLE_BG, ROLE_BORDER, roleBg, roleBorder } from '../lib/roles'
 
-const NODE_W = 200
-const NODE_H = 70
 const NODE_GAP = 40   // vertical gap used when placing a new node below its anchor
-
-// ── Feature 1: role → background color ───────────────────────────────────────
-const ROLE_BG: Record<string, string> = {
-  assistant: '#1e1b4b',   // indigo-950
-  user:      '#052e16',   // green-950
-  system:    '#1c1400',   // amber-950
-  none:      '#1e293b',   // slate-800 (empty/root node)
-}
-
-const ROLE_BORDER: Record<string, string> = {
-  assistant: '#6366f1',   // indigo-500
-  user:      '#10b981',   // emerald-500
-  system:    '#f59e0b',   // amber-500
-  none:      '#334155',   // slate-700
-}
-
-function roleBg(role: string, colorOverride?: string): string {
-  return colorOverride ?? ROLE_BG[role] ?? ROLE_BG.none
-}
-
-function roleBorder(role: string, isSelected: boolean, isOnPath: boolean, colorOverride?: string): string {
-  if (isSelected)  return '#60a5fa'               // bright blue — selected
-  if (isOnPath)    return colorOverride ?? ROLE_BORDER[role] ?? ROLE_BORDER.none
-  return '#334155'                                 // dimmed border for off-path nodes
-}
-
-// ── Layout ────────────────────────────────────────────────────────────────────
-
-function layoutGraph(rfNodes: RFNode[], rfEdges: RFEdge[], ranksep = 80): RFNode[] {
-  const g = new dagre.graphlib.Graph()
-  g.setGraph({ rankdir: 'TB', ranksep, nodesep: 40 })
-  g.setDefaultEdgeLabel(() => ({}))
-  rfNodes.forEach((n) => g.setNode(n.id, { width: NODE_W, height: NODE_H }))
-  rfEdges.forEach((e) => g.setEdge(e.source, e.target))
-  dagre.layout(g)
-  return rfNodes.map((n) => {
-    const { x, y } = g.node(n.id)
-    return { ...n, position: { x: x - NODE_W / 2, y: y - NODE_H / 2 } }
-  })
-}
-
-// ── Feature 2: compute ancestor path ─────────────────────────────────────────
-
-function getAncestorPath(
-  selectedId: string | null,
-  nodes: TreeData['nodes']
-): Set<string> {
-  if (!selectedId) return new Set()
-  const path = new Set<string>()
-  let cur: string | null = selectedId
-  while (cur) {
-    path.add(cur)
-    cur = nodes[cur]?.parent_id ?? null
-  }
-  return path
-}
 
 // ── Custom node component ─────────────────────────────────────────────────────
 
