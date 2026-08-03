@@ -46,6 +46,9 @@ frontend/*.tsbuildinfo
 frontend/.vscode/
 frontend/vite.log
 
+# Personal scratchpad — never tracked
+docs/audit/MyNotes.md
+
 # IDE & Editor
 .vscode/
 .idea/
