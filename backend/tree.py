@@ -158,10 +158,3 @@ class ConversationTree:
         if injected_context:
             new_node.injected_context = injected_context
         return new_node
-
-    def to_dict(self) -> dict:
-        # Full tree serialisation used by the GET /api/tree endpoint.
-        return {
-            "root_id": self.root_id,
-            "nodes": {nid: node.to_dict() for nid, node in self.nodes.items()},
-        }

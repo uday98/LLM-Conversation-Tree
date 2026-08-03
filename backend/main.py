@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional
 
-from tree import ConversationTree, Message
+from tree import ConversationTree, Message, Node
 from llm import call_claude
 
 app = FastAPI(title="Conversation Tree API")
@@ -49,6 +49,17 @@ def _build_edges(tree: ConversationTree) -> list[dict]:
     return edges
 
 
+def serialize_node(node: Node) -> dict:
+    # The wire shape for a node: its full data plus the two display fields the
+    # frontend needs (preview text and role colour). Was spelled out inline at
+    # three call sites; extracted so all three can't drift apart.
+    return {
+        **node.to_dict(),
+        "preview": node.last_message_preview(),
+        "last_role": node.last_message_role(),
+    }
+
+
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
 @app.post("/api/tree/create")
@@ -66,14 +77,7 @@ def get_tree_data(tree_id: str):
     return {
         "tree_id": tree_id,
         "root_id": tree.root_id,
-        "nodes": {
-            nid: {
-                **node.to_dict(),
-                "preview": node.last_message_preview(),
-                "last_role": node.last_message_role(),
-            }
-            for nid, node in tree.nodes.items()
-        },
+        "nodes": {nid: serialize_node(node) for nid, node in tree.nodes.items()},
         "edges": _build_edges(tree),
     }
 
@@ -107,13 +111,7 @@ def send_message(node_id: str, req: MessageRequest):
 
     child.metadata["model"] = "claude-sonnet-4-6"
 
-    return {
-        "node": {
-            **child.to_dict(),
-            "preview": child.last_message_preview(),
-            "last_role": child.last_message_role(),
-        }
-    }
+    return {"node": serialize_node(child)}
 
 
 @app.post("/api/node/{node_id}/branch")
@@ -133,10 +131,4 @@ def branch_node(node_id: str, req: BranchRequest):
         )
 
     new_node = tree.branch_from(node_id, injected_context=req.injected_context)
-    return {
-        "node": {
-            **new_node.to_dict(),
-            "preview": new_node.last_message_preview(),
-            "last_role": new_node.last_message_role(),
-        }
-    }
+    return {"node": serialize_node(new_node)}
