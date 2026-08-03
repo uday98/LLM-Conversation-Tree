@@ -1,9 +1,11 @@
-import { useState, useRef, useEffect } from 'react'
-import ReactMarkdown from 'react-markdown'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import type { TreeData } from '../types'
 import ChatInput from './ChatInput'
+import MessageBubble from './MessageBubble'
+import InjectPanel from './InjectPanel'
 import { useTypewriter } from '../hooks/useTypewriter'
 import { buildPathMessages } from '../lib/path'
+import { actionBtn } from '../lib/buttonStyle'
 
 // ~65 chars/sec. Single tunable constant for the typewriter reveal speed.
 const TYPEWRITER_MS_PER_CHAR = 15
@@ -26,12 +28,6 @@ interface NodeSidebarProps {
   onRevealComplete: () => void
 }
 
-const roleStyle: Record<string, React.CSSProperties> = {
-  user: { background: '#1e293b', borderLeft: '3px solid #10b981' },
-  assistant: { background: '#172033', borderLeft: '3px solid #6366f1' },
-  injected: { background: '#1c1a0f', borderLeft: '3px solid #f59e0b' },
-}
-
 export default function NodeSidebar({
   treeData,
   selectedNodeId,
@@ -44,12 +40,17 @@ export default function NodeSidebar({
   onRevealComplete,
 }: NodeSidebarProps) {
   const [injectOpen, setInjectOpen] = useState(false)
-  const [injectText, setInjectText] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
 
   const revealed = useTypewriter(pendingAssistantReply, TYPEWRITER_MS_PER_CHAR, onRevealComplete)
 
-  const messages = buildPathMessages(treeData, selectedNodeId)
+  // Memoized so the typewriter's per-frame state update (see useTypewriter)
+  // doesn't rebuild this array — and hand every history bubble a new object
+  // identity — 60 times a second while a reply is revealing.
+  const messages = useMemo(
+    () => buildPathMessages(treeData, selectedNodeId),
+    [treeData, selectedNodeId]
+  )
   const node = treeData.nodes[selectedNodeId]
 
   // The backend rejects branching from an empty node — it would just produce a
@@ -60,11 +61,8 @@ export default function NodeSidebar({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length, pendingUserMessage, revealed])
 
-  async function handleInjectSubmit() {
-    const txt = injectText.trim()
-    if (!txt) return
-    await onInjectContext(txt)
-    setInjectText('')
+  async function handleInjectSubmit(ctx: string) {
+    await onInjectContext(ctx)
     setInjectOpen(false)
   }
 
@@ -109,44 +107,7 @@ export default function NodeSidebar({
 
       {/* Inject context panel */}
       {injectOpen && !isEmpty && (
-        <div
-          style={{
-            padding: '12px 16px',
-            borderBottom: '1px solid #1e293b',
-            background: '#1c1a0f',
-            flexShrink: 0,
-          }}
-        >
-          <div style={{ fontSize: 12, color: '#f59e0b', marginBottom: 8 }}>
-            Inject context — creates a new branch
-          </div>
-          <textarea
-            value={injectText}
-            onChange={(e) => setInjectText(e.target.value)}
-            rows={3}
-            placeholder="e.g. You are a helpful pirate. Speak only in pirate dialect."
-            style={{
-              width: '100%',
-              background: '#0f1117',
-              border: '1px solid #f59e0b55',
-              borderRadius: 6,
-              color: '#e2e8f0',
-              fontSize: 13,
-              padding: '8px 10px',
-              outline: 'none',
-              fontFamily: 'inherit',
-              resize: 'vertical',
-            }}
-          />
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <button onClick={handleInjectSubmit} disabled={loading || !injectText.trim()} style={actionBtn('#f59e0b')}>
-              Inject & Branch
-            </button>
-            <button onClick={() => setInjectOpen(false)} style={actionBtn('#475569')}>
-              Cancel
-            </button>
-          </div>
-        </div>
+        <InjectPanel onSubmit={handleInjectSubmit} onCancel={() => setInjectOpen(false)} loading={loading} />
       )}
 
       {/* Message history */}
@@ -158,35 +119,12 @@ export default function NodeSidebar({
         )}
         {messages.map((m, i) => {
           const isInjected = !!(m as { injected?: string }).injected
-          const style = isInjected ? roleStyle.injected : roleStyle[m.role] ?? roleStyle.user
-          return (
-            <div
-              key={i}
-              style={{
-                ...style,
-                borderRadius: 8,
-                padding: '10px 14px',
-                fontSize: 14,
-                lineHeight: 1.6,
-                color: '#cbd5e1',
-              }}
-            >
-              <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>
-                {isInjected ? '⚡ injected context' : m.role}
-              </div>
-              <div className="markdown-body"><ReactMarkdown>{m.content}</ReactMarkdown></div>
-            </div>
-          )
+          return <MessageBubble key={i} role={m.role} content={m.content} isInjected={isInjected} />
         })}
 
         {/* Shown immediately on submit, independent of treeData — see App.tsx */}
         {pendingUserMessage && (
-          <div style={{ ...roleStyle.user, borderRadius: 8, padding: '10px 14px', fontSize: 14, lineHeight: 1.6, color: '#cbd5e1' }}>
-            <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>
-              user
-            </div>
-            <div className="markdown-body">{pendingUserMessage}</div>
-          </div>
+          <MessageBubble role="user" content={pendingUserMessage} renderMarkdown={false} />
         )}
 
         {/* The reply has already been received in full — this reveals it at a fixed
@@ -194,12 +132,7 @@ export default function NodeSidebar({
             the actual treeData refresh, so the canvas node appears only once this
             finishes, never before. */}
         {pendingAssistantReply !== null ? (
-          <div style={{ ...roleStyle.assistant, borderRadius: 8, padding: '10px 14px', fontSize: 14, lineHeight: 1.6, color: '#cbd5e1' }}>
-            <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>
-              assistant
-            </div>
-            <div className="markdown-body"><ReactMarkdown>{revealed}</ReactMarkdown></div>
-          </div>
+          <MessageBubble role="assistant" content={revealed} />
         ) : (
           loading && (
             <div style={{ color: '#6366f1', fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -242,18 +175,4 @@ export default function NodeSidebar({
       `}</style>
     </div>
   )
-}
-
-function actionBtn(color: string, disabled = false): React.CSSProperties {
-  return {
-    background: 'transparent',
-    border: `1px solid ${disabled ? '#334155' : color}`,
-    borderRadius: 6,
-    color: disabled ? '#475569' : color,
-    cursor: disabled ? 'not-allowed' : 'pointer',
-    fontSize: 12,
-    fontWeight: 600,
-    padding: '5px 10px',
-    transition: 'background 0.15s, color 0.15s, border-color 0.15s',
-  }
 }
