@@ -149,30 +149,7 @@ export default function NodeSidebar({
         <ChatInput onSend={onSendMessage} disabled={loading} />
       </div>
 
-      <style>{`
-        @keyframes spin { to { transform: rotate(360deg); } }
-        .markdown-body p { margin: 0 0 8px; }
-        .markdown-body p:last-child { margin-bottom: 0; }
-        .markdown-body ul, .markdown-body ol { margin: 0 0 8px; padding-left: 20px; }
-        .markdown-body li { margin-bottom: 2px; }
-        .markdown-body a { color: #6366f1; }
-        .markdown-body strong { color: #e2e8f0; }
-        .markdown-body code {
-          background: #0f1117;
-          border-radius: 4px;
-          padding: 1px 5px;
-          font-size: 0.9em;
-          font-family: ui-monospace, monospace;
-        }
-        .markdown-body pre {
-          background: #0f1117;
-          border-radius: 6px;
-          padding: 10px 12px;
-          overflow-x: auto;
-          margin: 0 0 8px;
-        }
-        .markdown-body pre code { background: none; padding: 0; }
-      `}</style>
+      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
     </div>
   )
 }
