@@ -17,6 +17,7 @@ Heavy backend features are deferred to Branch E so they don't block UI work.
 | _unnamed_ | 15 (Injected context overhaul, includes 13) | `tree.py`, `llm.py`, `main.py`, `App.tsx`, `NodeSidebar.tsx` | Pending — own branch, scope not settled |
 | _unnamed_ | 16 (Reconnect on backend restart) | `App.tsx` | Pending |
 | _unnamed_ | 17 (Dependency vulnerabilities — `npm audit fix`) | `package.json`, `package-lock.json` | Pending |
+| `chore/audit-1` | Code health audit reports (`docs/audit/`) + modularity fixes (Report 1, all 4 batches) | `main.py`, `tree.py`, most of `frontend/src` — see `docs/audit/01-modularity.md` | In progress — modularity done, security/data-model/complexity/architecture/dead-code batches still to come |
 
 ## Conflict Notes
 
@@ -27,6 +28,11 @@ Heavy backend features are deferred to Branch E so they don't block UI work.
 - Feature 15 subsumes Feature 13 — do them together on one branch, not separately.
 - Branch B and `feature/user-turn-nodes` both touch `TreeCanvas.tsx`. Merge the user-turn
   work into `main` first; Branch B's token badge then slots into the existing `ConvNode`.
+  Note `ConvNode` now lives in its own file, `frontend/src/components/ConvNode.tsx`
+  (extracted by `chore/audit-1`'s modularity batch) — not inside `TreeCanvas.tsx` anymore.
+- `chore/audit-1` touches nearly every frontend file (extractions into `hooks/`, `lib/`, and
+  several new `components/` files). Merge it into `main` before starting Branch B or C to
+  avoid rebasing new feature work across a large mechanical diff.
 
 ## Reverting a merged feature
 
